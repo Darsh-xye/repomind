@@ -1,11 +1,18 @@
 """Command-line entry point: `repomind <command>`."""
 
+from collections import Counter
+from pathlib import Path
+from typing import Annotated
+
 import psycopg
 import redis
 import typer
 
 from repomind import __version__
+from repomind.chunker import chunk_repo
 from repomind.config import get_settings
+
+PLURAL = {"function": "functions", "method": "methods", "class": "classes"}
 
 app = typer.Typer(help="RepoMind: ask where, why and what broke it.", no_args_is_help=True)
 
@@ -41,6 +48,22 @@ def doctor() -> None:
         typer.secho(f"[fail] redis: {exc}", fg="red")
 
     raise typer.Exit(code=0 if ok else 1)
+
+
+@app.command()
+def chunk(
+    path: Annotated[Path, typer.Argument(exists=True, file_okay=False, help="Repository folder")],
+    show: Annotated[int, typer.Option(help="How many chunks to list")] = 10,
+) -> None:
+    """Split a repo's Python files into function/class chunks and print a summary."""
+    chunks = chunk_repo(path)
+    files = {c.path for c in chunks}
+    kinds = Counter(c.kind for c in chunks)
+    typer.echo(f"{len(chunks)} chunks in {len(files)} files: "
+               + ", ".join(f"{n} {PLURAL[k]}" for k, n in kinds.most_common()))
+    for c in chunks[:show]:
+        typer.echo(f"  {c.path}:{c.start_line}-{c.end_line}  {c.kind:<8} "
+                   f"{c.qualified_name}  {c.content_hash[:10]}")
 
 
 if __name__ == "__main__":
